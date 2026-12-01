@@ -1,245 +1,454 @@
-import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
-import { type Accomodations } from "../../types/app.types";
 
-interface AccomodationState {
-    accomodationList: Accomodations[];
-    form: {
-        name: string;
-        description: string;
-        address: string;
-        amenities: string[];
-        star_rating: number;
-        pictures?: string[];
-        province: string;
-        rooms?: string[];
-    };
-    editingAccomodation: Accomodations | null;
-    isSuccess: boolean;
-    isLoading: boolean;
-    error: string | null;
+import {
+  createSlice,
+  createAsyncThunk,
+  type PayloadAction,
+} from "@reduxjs/toolkit";
+
+import type { Accomodations } from "../../types/app.types";
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:7000/api"
+).replace(/\/+$/, "");
+
+interface AccommodationForm {
+  name: string;
+  description: string;
+  address: string;
+  amenities: string[];
+  star_rating: number;
+  pictures: string[];
+  province: string;
+  rooms: string[];
 }
 
-const initialState: AccomodationState = {
-    accomodationList: [],
-    form: {
-        name: "",
-        description: "",
-        address: "",
-        amenities: [],
-        star_rating: 1.0,
-        pictures: [],
-        province: "",
-        rooms: []
-    },
-    editingAccomodation: null,
-    isSuccess: false,
-    isLoading: false,
-    error: null,
+interface AccomodationState {
+  accomodationList: Accomodations[];
+  form: AccommodationForm;
+  editingAccomodation: Accomodations | null;
+  isSuccess: boolean;
+  isLoading: boolean;
+  error: string | null;
+}
+
+const emptyForm: AccommodationForm = {
+  name: "",
+  description: "",
+  address: "",
+  amenities: [],
+  star_rating: 1,
+  pictures: [],
+  province: "",
+  rooms: [],
 };
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:7000/api";
 
-// CREATE Accommodation
-export const addAccomodationThunk = createAsyncThunk(
-    'accomodation/addAccomodation',
-    async (accomodationData: FormData, thunkAPI) => {
-        try {
-            const token = localStorage.getItem("token");
+const initialState: AccomodationState = {
+  accomodationList: [],
+  form: { ...emptyForm },
+  editingAccomodation: null,
+  isSuccess: false,
+  isLoading: false,
+  error: null,
+};
 
-            if (!token) {
-                throw new Error("Please log in as an administrator.");
-            }
+function parseStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(String).map((item) => item.trim()).filter(Boolean);
+  }
 
-            const response = await fetch(`${API_URL}/accommodations`, {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                },
-                body: accomodationData,
-            });
+  if (typeof value !== "string" || !value.trim()) {
+    return [];
+  }
 
-            if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.message || 'Failed to create accommodation profile');
-            }
-            return await response.json();
-        } catch (error: any) {
-            return thunkAPI.rejectWithValue(error.message);
-        }
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    if (Array.isArray(parsed)) {
+      return parsed.map(String).map((item) => item.trim()).filter(Boolean);
     }
+  } catch {
+    // Support comma-separated values.
+  }
+
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+async function readResponse(response: Response): Promise<any> {
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    throw new Error(
+      data.message ||
+      data.error ||
+      `Request failed with status ${response.status}.`
+    );
+  }
+
+  return data;
+}
+
+function getRequestError(error: unknown): string {
+  if (error instanceof TypeError) {
+    return (
+      "Unable to connect to the WildHaven server. " +
+      "Check your Render deployment, CORS configuration and VITE_API_URL."
+    );
+  }
+
+  return error instanceof Error
+    ? error.message
+    : "An unexpected accommodation error occurred.";
+}
+
+function extractAccommodation(data: any): Accomodations {
+  return (
+    data?.accommodation ??
+    data?.accomodation ??
+    data
+  ) as Accomodations;
+}
+
+// --------------------------------------------------
+// CREATE ACCOMMODATION
+// --------------------------------------------------
+
+export const addAccomodationThunk = createAsyncThunk<
+  Accomodations,
+  FormData,
+  { rejectValue: string }
+>(
+  "accomodation/addAccomodation",
+  async (accomodationData, thunkAPI) => {
+    try {
+      const token = localStorage.getItem("token");
+
+      if (!token) {
+        return thunkAPI.rejectWithValue(
+          "Please log in as an administrator."
+        );
+      }
+
+      const response = await fetch(`${API_URL}/accommodations`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: accomodationData,
+      });
+
+      const data = await readResponse(response);
+
+      return extractAccommodation(data);
+    } catch (error) {
+      return thunkAPI.rejectWithValue(getRequestError(error));
+    }
+  }
 );
 
-// READ All Accommodations (Guest / Admin view)
-export const getAccomodationsThunk = createAsyncThunk(
-    'accomodation/getAccomodations',
-    async (_, thunkAPI) => {
-        try {
-            const response = await fetch(API_URL + '/accommodations', {
-                method: 'GET',
-                headers: { 'Content-Type': 'application/json' }
-            });
-            if (!response.ok) throw new Error('Failed to fetch accommodations');
-            return await response.json();
-        } catch (error: any) {
-            return thunkAPI.rejectWithValue(error.message);
-        }
+// --------------------------------------------------
+// GET ALL ACCOMMODATIONS
+// --------------------------------------------------
+
+export const getAccomodationsThunk = createAsyncThunk<
+  Accomodations[],
+  void,
+  { rejectValue: string }
+>(
+  "accomodation/getAccomodations",
+  async (_, thunkAPI) => {
+    try {
+      const response = await fetch(`${API_URL}/accommodations`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+      });
+
+      const data = await readResponse(response);
+
+      const accommodations = Array.isArray(data)
+        ? data
+        : data.accommodations ?? data.accomodations ?? [];
+
+      return accommodations as Accomodations[];
+    } catch (error) {
+      return thunkAPI.rejectWithValue(getRequestError(error));
     }
+  }
 );
 
-// UPDATE Accommodation
-// FIX: Modified signature to expect an object structure splitting the ID configuration away from FormData
-export const updateAccomodationThunk = createAsyncThunk(
-    'accomodation/updateAccomodation',
-    async ({ id, formData }: { id: number | string; formData: FormData }, thunkAPI) => {
-        try {
-            const token = localStorage.getItem("token");
+// --------------------------------------------------
+// UPDATE ACCOMMODATION
+// --------------------------------------------------
 
-            if (!token) {
-                throw new Error("Please log in as an administrator.");
-            }
+export const updateAccomodationThunk = createAsyncThunk<
+  Accomodations,
+  { id: number | string; formData: FormData },
+  { rejectValue: string }
+>(
+  "accomodation/updateAccomodation",
+  async ({ id, formData }, thunkAPI) => {
+    try {
+      const token = localStorage.getItem("token");
 
-            const response = await fetch(
-                `${API_URL}/accommodations/${id}`,
-                {
-                    method: "PUT",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                    body: formData,
-                }
-            );
-            if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.message || 'Failed to update accommodation record');
-            }
-            return await response.json();
-        } catch (error: any) {
-            return thunkAPI.rejectWithValue(error.message);
+      if (!token) {
+        return thunkAPI.rejectWithValue(
+          "Please log in as an administrator."
+        );
+      }
+
+      const response = await fetch(
+        `${API_URL}/accommodations/${id}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          body: formData,
         }
+      );
+
+      const data = await readResponse(response);
+
+      return extractAccommodation(data);
+    } catch (error) {
+      return thunkAPI.rejectWithValue(getRequestError(error));
     }
+  }
 );
 
-// DELETE Accommodation
-export const deleteAccomodationThunk = createAsyncThunk(
-    'accomodation/deleteAccomodation',
-    async (id: number, thunkAPI) => {
-        try {
-            const token = localStorage.getItem("token");
+// --------------------------------------------------
+// DELETE ACCOMMODATION
+// --------------------------------------------------
 
-            if (!token) {
-                throw new Error("Please log in as an administrator.");
-            }
+export const deleteAccomodationThunk = createAsyncThunk<
+  number,
+  number,
+  { rejectValue: string }
+>(
+  "accomodation/deleteAccomodation",
+  async (id, thunkAPI) => {
+    try {
+      const token = localStorage.getItem("token");
 
-            const response = await fetch(
-                `${API_URL}/accommodations/${id}`,
-                {
-                    method: "DELETE",
-                    headers: {
-                        Authorization: `Bearer ${token}`,
-                    },
-                }
-            );
-            if (!response.ok) throw new Error('Failed to delete accommodation');
-            return id;
-        } catch (error: any) {
-            return thunkAPI.rejectWithValue(error.message);
+      if (!token) {
+        return thunkAPI.rejectWithValue(
+          "Please log in as an administrator."
+        );
+      }
+
+      const response = await fetch(
+        `${API_URL}/accommodations/${id}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
         }
+      );
+
+      await readResponse(response);
+
+      return id;
+    } catch (error) {
+      return thunkAPI.rejectWithValue(getRequestError(error));
     }
+  }
 );
+
+// --------------------------------------------------
+// REDUX SLICE
+// --------------------------------------------------
 
 const accomodationSlice = createSlice({
-    name: 'accomodation',
-    initialState,
-    reducers: {
-        updateAccomodationFormField: (
-            state,
-            action: PayloadAction<{ field: keyof AccomodationState['form']; value: any }>
-        ) => {
-            const { field, value } = action.payload;
-            if (field === 'star_rating') {
-                state.form.star_rating = Number(value) || 1.0;
-            } else if (field === 'amenities' || field === 'rooms') {
-                state.form[field] = typeof value === 'string' ? value.split(',').map(i => i.trim()) : value;
-            } else {
-                state.form[field] = value;
-            }
-        },
-        setEditingAccomodation: (state, action: PayloadAction<Accomodations | null>) => {
-            state.editingAccomodation = action.payload;
-            if (action.payload) {
-                state.form = {
-                    name: action.payload.name,
-                    description: action.payload.description ?? "",
-                    address: action.payload.address,
-                    amenities: action.payload.amenities || [],
-                    star_rating: action.payload.star_rating,
-                    pictures: action.payload.pictures || [],
-                    province: action.payload.province,
-                    rooms: action.payload.rooms || []
-                };
-            }
-        },
-        resetAccomodationForm: (state) => {
-            state.form = { name: "", description: "", address: "", amenities: [], star_rating: 1.0, pictures: [], province: "", rooms: [] };
-            state.editingAccomodation = null;
-            state.error = null;
-            state.isSuccess = false;
-            state.isLoading = false;
-        },
-        clearAccomodations: (state) => {
-            state.accomodationList = [];
-        }
+  name: "accomodation",
+  initialState,
+
+  reducers: {
+    updateAccomodationFormField: (
+      state,
+      action: PayloadAction<{
+        field: keyof AccommodationForm;
+        value: unknown;
+      }>
+    ) => {
+      const { field, value } = action.payload;
+
+      if (field === "star_rating") {
+        state.form.star_rating = Number(value) || 1;
+        return;
+      }
+
+      if (field === "amenities" || field === "rooms") {
+        state.form[field] = parseStringArray(value);
+        return;
+      }
+
+      if (field === "pictures") {
+        state.form.pictures = parseStringArray(value);
+        return;
+      }
+
+      if (
+        field === "name" ||
+        field === "description" ||
+        field === "address" ||
+        field === "province"
+      ) {
+        state.form[field] = String(value ?? "");
+      }
     },
-    extraReducers: (builder) => {
-        builder
-            .addCase(addAccomodationThunk.pending, (state) => {
-                state.isLoading = true;
-                state.error = null;
-            })
-            .addCase(addAccomodationThunk.fulfilled, (state, action: PayloadAction<any>) => {
-                const cleanItem = action.payload.accomodation || action.payload;
-                state.accomodationList.push(cleanItem);
-                state.isSuccess = true;
-                state.isLoading = false;
-            })
-            .addCase(addAccomodationThunk.rejected, (state, action) => {
-                state.isLoading = false;
-                state.error = action.payload as string;
-            })
-            .addCase(getAccomodationsThunk.fulfilled, (state, action: PayloadAction<Accomodations[]>) => {
-                state.accomodationList = action.payload;
-            })
-            .addCase(deleteAccomodationThunk.fulfilled, (state, action: PayloadAction<number>) => {
-                state.accomodationList = state.accomodationList.filter(item => item.id !== action.payload);
-            })
-            .addCase(updateAccomodationThunk.pending, (state) => {
-                state.isLoading = true;
-                state.error = null;
-            })
-            .addCase(updateAccomodationThunk.fulfilled, (state, action: PayloadAction<any>) => {
-                state.isLoading = false;
-                state.isSuccess = true;
 
-                const updatedItem = action.payload.accomodation || action.payload;
-                const index = state.accomodationList.findIndex(item => item.id === updatedItem.id);
+    setEditingAccomodation: (
+      state,
+      action: PayloadAction<Accomodations | null>
+    ) => {
+      state.editingAccomodation = action.payload;
 
-                if (index !== -1) {
-                    state.accomodationList[index] = updatedItem;
-                } else {
-                    state.accomodationList.push(updatedItem);
-                }
-            })
-            .addCase(updateAccomodationThunk.rejected, (state, action) => {
-                state.isLoading = false;
-                state.error = action.payload as string;
-            });
-    }
+      if (action.payload) {
+        state.form = {
+          name: action.payload.name ?? "",
+          description: action.payload.description ?? "",
+          address: action.payload.address ?? "",
+          amenities: parseStringArray(action.payload.amenities),
+          star_rating: Number(action.payload.star_rating) || 1,
+          pictures: parseStringArray(action.payload.pictures),
+          province: action.payload.province ?? "",
+          rooms: parseStringArray(action.payload.rooms),
+        };
+      } else {
+        state.form = { ...emptyForm };
+      }
+    },
+
+    resetAccomodationForm: (state) => {
+      state.form = { ...emptyForm };
+      state.editingAccomodation = null;
+      state.error = null;
+      state.isSuccess = false;
+      state.isLoading = false;
+    },
+
+    clearAccomodations: (state) => {
+      state.accomodationList = [];
+    },
+
+    clearAccomodationError: (state) => {
+      state.error = null;
+    },
+  },
+
+  extraReducers: (builder) => {
+    builder
+      // CREATE
+      .addCase(addAccomodationThunk.pending, (state) => {
+        state.isLoading = true;
+        state.isSuccess = false;
+        state.error = null;
+      })
+
+      .addCase(addAccomodationThunk.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.isSuccess = true;
+
+        const item = action.payload;
+
+        const index = state.accomodationList.findIndex(
+          (accommodation) => accommodation.id === item.id
+        );
+
+        if (index === -1) {
+          state.accomodationList.unshift(item);
+        } else {
+          state.accomodationList[index] = item;
+        }
+      })
+
+      .addCase(addAccomodationThunk.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error =
+          action.payload || "Failed to create accommodation.";
+      })
+
+      // GET ALL
+      .addCase(getAccomodationsThunk.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+
+      .addCase(getAccomodationsThunk.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.accomodationList = action.payload;
+      })
+
+      .addCase(getAccomodationsThunk.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error =
+          action.payload || "Failed to load accommodations.";
+      })
+
+      // UPDATE
+      .addCase(updateAccomodationThunk.pending, (state) => {
+        state.isLoading = true;
+        state.isSuccess = false;
+        state.error = null;
+      })
+
+      .addCase(updateAccomodationThunk.fulfilled, (state, action) => {
+        state.isLoading = false;
+        state.isSuccess = true;
+
+        const updated = action.payload;
+
+        const index = state.accomodationList.findIndex(
+          (item) => item.id === updated.id
+        );
+
+        if (index !== -1) {
+          state.accomodationList[index] = updated;
+        } else {
+          state.accomodationList.unshift(updated);
+        }
+
+        if (state.editingAccomodation?.id === updated.id) {
+          state.editingAccomodation = updated;
+        }
+      })
+
+      .addCase(updateAccomodationThunk.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error =
+          action.payload || "Failed to update accommodation.";
+      })
+
+      // DELETE
+      .addCase(deleteAccomodationThunk.pending, (state) => {
+        state.isLoading = true;
+        state.error = null;
+      })
+
+      .addCase(deleteAccomodationThunk.fulfilled, (state, action) => {
+        state.isLoading = false;
+
+        state.accomodationList = state.accomodationList.filter(
+          (item) => item.id !== action.payload
+        );
+      })
+
+      .addCase(deleteAccomodationThunk.rejected, (state, action) => {
+        state.isLoading = false;
+        state.error =
+          action.payload || "Failed to delete accommodation.";
+      });
+  },
 });
 
 export const {
-    updateAccomodationFormField,
-    setEditingAccomodation,
-    resetAccomodationForm,
-    clearAccomodations
+  updateAccomodationFormField,
+  setEditingAccomodation,
+  resetAccomodationForm,
+  clearAccomodations,
+  clearAccomodationError,
 } = accomodationSlice.actions;
 
 export default accomodationSlice.reducer;

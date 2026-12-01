@@ -1,3 +1,4 @@
+
 .page {
   min-height: 100vh;
   background: #f6f7f2;
@@ -109,11 +110,13 @@
 }
 
 .receipt {
+  width: 100%;
+  min-width: 0;
   overflow: hidden;
   border: 1px solid #e5e9e0;
   border-radius: 22px;
   background: #fff;
-  box-shadow: 0 18px 55px rgba(35, 59, 44, 0.07);
+  box-shadow: 0 18px 55px rgb(35 59 44 / 7%);
 }
 
 .receiptHeader {
@@ -156,23 +159,29 @@
 }
 
 .property {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 190px) minmax(0, 1fr);
+  align-items: center;
   gap: 20px;
+  min-width: 0;
   padding: 25px 30px;
   border-bottom: 1px solid #edf0eb;
 }
 
 .property img {
-  width: 190px;
+  display: block;
+  width: 100%;
   height: 145px;
-  flex: 0 0 190px;
+  max-height: 145px;
+  min-width: 0;
   border-radius: 13px;
   object-fit: cover;
+  object-position: center;
   background: #edf0eb;
 }
 
 .propertyInfo {
-  align-self: center;
+  min-width: 0;
 }
 
 .propertyInfo h3 {
@@ -181,12 +190,14 @@
   font-family: Georgia, "Times New Roman", serif;
   font-size: 23px;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .propertyInfo p {
   margin: 0 0 12px;
   color: #798379;
   font-size: 12px;
+  line-height: 1.6;
 }
 
 .roomType {
@@ -201,7 +212,7 @@
 
 .detailsGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 24px 18px;
   padding: 28px 30px;
   border-bottom: 1px solid #edf0eb;
@@ -379,7 +390,7 @@
   border-radius: 20px;
   background: #fff;
   text-align: center;
-  box-shadow: 0 18px 55px rgba(35, 59, 44, 0.07);
+  box-shadow: 0 18px 55px rgb(35 59 44 / 7%);
 }
 
 .loadingCard p:not(.eyebrow),
@@ -438,14 +449,14 @@
   }
 
   .property {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
     padding: 20px 18px;
   }
 
   .property img {
     width: 100%;
     height: 190px;
-    flex-basis: auto;
+    max-height: 190px;
   }
 
   .detailsGrid {
@@ -470,5 +481,31 @@
 
   .actions > * {
     width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .receiptHeader {
+    flex-direction: column;
+  }
+
+  .bookingNumber {
+    text-align: left;
+  }
+
+  .detailsGrid {
+    gap: 18px 10px;
+  }
+
+  .paymentRow,
+  .totalRow {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .paymentRow strong,
+  .totalRow strong {
+    text-align: left;
   }
 }

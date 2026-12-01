@@ -1,3 +1,4 @@
+
 import { useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -9,12 +10,20 @@ import { getBookingByIdThunk } from "../../redux/features/BookingsSlice";
 
 import styles from "./BookingSuccess.module.css";
 
-function formatDate(value: string | Date | undefined) {
+const API_BASE = (
+  import.meta.env.VITE_API_URL || "http://localhost:7000/api"
+).replace(/\/+$/, "");
+
+const API_ORIGIN = API_BASE.replace(/\/api$/i, "");
+
+function formatDate(value: string | Date | undefined): string {
   if (!value) return "Not available";
 
   const date = new Date(value);
 
-  if (Number.isNaN(date.getTime())) return "Not available";
+  if (Number.isNaN(date.getTime())) {
+    return "Not available";
+  }
 
   return date.toLocaleDateString("en-ZA", {
     day: "2-digit",
@@ -23,41 +32,79 @@ function formatDate(value: string | Date | undefined) {
   });
 }
 
-function getNights(checkIn: string | Date, checkOut: string | Date) {
-  const start = new Date(`${String(checkIn).slice(0, 10)}T00:00:00`);
-  const end = new Date(`${String(checkOut).slice(0, 10)}T00:00:00`);
+function getNights(
+  checkIn: string | Date,
+  checkOut: string | Date
+): number {
+  const start = new Date(
+    `${String(checkIn).slice(0, 10)}T00:00:00`
+  );
 
-  const difference = end.getTime() - start.getTime();
+  const end = new Date(
+    `${String(checkOut).slice(0, 10)}T00:00:00`
+  );
 
-  return Math.max(0, Math.round(difference / (1000 * 60 * 60 * 24)));
-}
-
-function getAccommodationImage(value: unknown): string {
-  const fallback =
-    "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=1200";
-
-  if (Array.isArray(value)) {
-    return typeof value[0] === "string" && value[0]
-      ? value[0]
-      : fallback;
+  if (
+    Number.isNaN(start.getTime()) ||
+    Number.isNaN(end.getTime()) ||
+    end <= start
+  ) {
+    return 0;
   }
 
-  if (typeof value === "string" && value.trim()) {
+  return Math.round(
+    (end.getTime() - start.getTime()) / 86400000
+  );
+}
+
+function resolveImage(value: unknown): string {
+  const fallback =
+    "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=900";
+
+  let image: string | undefined;
+
+  if (Array.isArray(value)) {
+    image = value.find(
+      (item): item is string =>
+        typeof item === "string" && Boolean(item.trim())
+    );
+  } else if (typeof value === "string" && value.trim()) {
     try {
       const parsed: unknown = JSON.parse(value);
 
-      if (
-        Array.isArray(parsed) &&
-        typeof parsed[0] === "string"
-      ) {
-        return parsed[0];
+      if (Array.isArray(parsed)) {
+        image = parsed.find(
+          (item): item is string =>
+            typeof item === "string" && Boolean(item.trim())
+        );
+      } else {
+        image = value;
       }
     } catch {
-      return value;
+      image = value;
     }
   }
 
-  return fallback;
+  if (!image) return fallback;
+
+  const normalized = image.trim();
+
+  if (
+    normalized.startsWith("https://") ||
+    normalized.startsWith("http://") ||
+    normalized.startsWith("data:")
+  ) {
+    return normalized;
+  }
+
+  return `${API_ORIGIN}/${normalized.replace(/^\/+/, "")}`;
+}
+
+function formatCurrency(value: number): string {
+  return `R ${value.toLocaleString("en-ZA", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 export default function BookingSuccess() {
@@ -66,7 +113,8 @@ export default function BookingSuccess() {
   const dispatch = useAppDispatch();
 
   const reference =
-    searchParams.get("reference") || searchParams.get("trxref");
+    searchParams.get("reference") ||
+    searchParams.get("trxref");
 
   const bookingId = Number(searchParams.get("booking"));
 
@@ -107,21 +155,6 @@ export default function BookingSuccess() {
     }
   }, [dispatch, reference, bookingId]);
 
-  const nights = booking
-    ? getNights(booking.check_in, booking.check_out)
-    : 0;
-
-  const nightlyRate = Number(booking?.price_per_night ?? 0);
-
-  const totalAmount = Number(
-    booking?.total_price ??
-      (nightlyRate * nights),
-  );
-
-  const image = getAccommodationImage(
-    booking?.accommodation_pictures,
-  );
-
   if (isLoading) {
     return (
       <div className={styles.page}>
@@ -130,12 +163,17 @@ export default function BookingSuccess() {
         <main className={styles.center}>
           <section className={styles.loadingCard}>
             <div className={styles.loader} />
-            <p className={styles.eyebrow}>WILDHAVEN RESERVATIONS</p>
+
+            <p className={styles.eyebrow}>
+              WILDHAVEN RESERVATIONS
+            </p>
+
             <h1>
               {isOnlinePayment
                 ? "Verifying your payment"
                 : "Retrieving your reservation"}
             </h1>
+
             <p>
               Please wait while we securely retrieve your booking
               information. Do not close this page.
@@ -155,7 +193,9 @@ export default function BookingSuccess() {
           <section className={styles.errorCard}>
             <div className={styles.errorIcon}>!</div>
 
-            <p className={styles.eyebrow}>RESERVATION UPDATE</p>
+            <p className={styles.eyebrow}>
+              RESERVATION UPDATE
+            </p>
 
             <h1>
               {isOnlinePayment
@@ -170,11 +210,21 @@ export default function BookingSuccess() {
 
             <p className={styles.helpText}>
               If your account was charged, please do not pay again.
-              Contact our support team with your Paystack reference.
+              Contact WildHaven support with your Paystack reference.
             </p>
 
+            {reference && (
+              <div className={styles.reference}>
+                <span>PAYMENT REFERENCE</span>
+                <strong>{reference}</strong>
+              </div>
+            )}
+
             <div className={styles.actions}>
-              <Link to="/my-bookings" className={styles.primaryButton}>
+              <Link
+                to="/my-bookings"
+                className={styles.primaryButton}
+              >
                 View my bookings
               </Link>
 
@@ -188,8 +238,48 @@ export default function BookingSuccess() {
     );
   }
 
-  const isPaid = isOnlinePayment;
-  const status = String(booking.status || "pending").toLowerCase();
+  const paymentMethod = (
+    booking as typeof booking & {
+      payment_method?: string;
+    }
+  ).payment_method;
+
+  const paymentStatus = String(
+    booking.payment_status || "unpaid"
+  ).toLowerCase();
+
+  const isPaid =
+    paymentStatus === "paid" ||
+    (
+      paymentMethod === "paystack" &&
+      Boolean(booking.payment_reference)
+    );
+
+  const status = String(
+    booking.status || "pending"
+  ).toLowerCase();
+
+  const nights = getNights(
+    booking.check_in,
+    booking.check_out
+  );
+
+  const nightlyRate = Number(
+    booking.price_per_night || 0
+  );
+
+  const totalAmount = Number(
+    booking.total_price ?? nightlyRate * nights
+  );
+
+  const image = resolveImage(
+    booking.accommodation_pictures
+  );
+
+  const displayedPaymentMethod =
+    paymentMethod === "paystack" || isPaid
+      ? "Paystack"
+      : "Pay at property";
 
   return (
     <div className={styles.page}>
@@ -202,7 +292,9 @@ export default function BookingSuccess() {
           </div>
 
           <p className={styles.eyebrow}>
-            {isPaid ? "PAYMENT RECEIVED" : "RESERVATION RECORDED"}
+            {isPaid
+              ? "PAYMENT RECEIVED"
+              : "RESERVATION RECORDED"}
           </p>
 
           <h1>
@@ -230,9 +322,12 @@ export default function BookingSuccess() {
         </section>
 
         <section className={styles.receipt}>
-          <div className={styles.receiptHeader}>
+          <header className={styles.receiptHeader}>
             <div>
-              <p className={styles.eyebrow}>BOOKING CONFIRMATION</p>
+              <p className={styles.eyebrow}>
+                BOOKING CONFIRMATION
+              </p>
+
               <h2>Your reservation details</h2>
             </div>
 
@@ -240,32 +335,39 @@ export default function BookingSuccess() {
               <span>BOOKING NUMBER</span>
               <strong>#{booking.id}</strong>
             </div>
-          </div>
+          </header>
 
-          <div className={styles.property}>
+          <section className={styles.property}>
             <img
               src={image}
-              alt={booking.accommodation_name || "Booked accommodation"}
+              alt={
+                booking.accommodation_name ||
+                "Booked accommodation"
+              }
             />
 
             <div className={styles.propertyInfo}>
-              <span className={styles.propertyLabel}>YOUR ACCOMMODATION</span>
+              <span className={styles.propertyLabel}>
+                YOUR ACCOMMODATION
+              </span>
 
               <h3>
-                {booking.accommodation_name || "WildHeaven accommodation"}
+                {booking.accommodation_name ||
+                  "WildHeaven accommodation"}
               </h3>
 
               <p>
-                {booking.accommodation_address || "Address not available"}
+                {booking.accommodation_address ||
+                  "Address not available"}
               </p>
 
               <span className={styles.roomType}>
                 {booking.room_type || "Selected room"}
               </span>
             </div>
-          </div>
+          </section>
 
-          <div className={styles.detailsGrid}>
+          <section className={styles.detailsGrid}>
             <div className={styles.detail}>
               <span>CHECK-IN</span>
               <strong>{formatDate(booking.check_in)}</strong>
@@ -293,7 +395,9 @@ export default function BookingSuccess() {
 
             <div className={styles.detail}>
               <span>ROOM</span>
-              <strong>{booking.room_type || "Selected room"}</strong>
+              <strong>
+                {booking.room_type || "Selected room"}
+              </strong>
             </div>
 
             <div className={styles.detail}>
@@ -302,19 +406,14 @@ export default function BookingSuccess() {
                 {status}
               </strong>
             </div>
-          </div>
+          </section>
 
-          <div className={styles.paymentSummary}>
+          <section className={styles.paymentSummary}>
             <h3>Payment summary</h3>
 
             <div className={styles.paymentRow}>
               <span>Room rate</span>
-              <strong>
-                R {nightlyRate.toLocaleString("en-ZA", {
-                  minimumFractionDigits: 2,
-                })}{" "}
-                / night
-              </strong>
+              <strong>{formatCurrency(nightlyRate)} / night</strong>
             </div>
 
             <div className={styles.paymentRow}>
@@ -324,28 +423,28 @@ export default function BookingSuccess() {
 
             <div className={styles.paymentRow}>
               <span>Payment method</span>
-              <strong>
-                {isPaid ? "Paystack" : "Pay at property"}
-              </strong>
+              <strong>{displayedPaymentMethod}</strong>
             </div>
 
             <div className={styles.paymentRow}>
               <span>Payment status</span>
-              <strong className={isPaid ? styles.paidText : styles.pendingText}>
+              <strong
+                className={
+                  isPaid ? styles.paidText : styles.pendingText
+                }
+              >
                 {isPaid ? "Paid" : "Outstanding"}
               </strong>
             </div>
 
             <div className={styles.totalRow}>
-              <span>{isPaid ? "AMOUNT PAID" : "AMOUNT DUE"}</span>
-              <strong>
-                R {totalAmount.toLocaleString("en-ZA", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </strong>
+              <span>
+                {isPaid ? "AMOUNT PAID" : "AMOUNT DUE"}
+              </span>
+
+              <strong>{formatCurrency(totalAmount)}</strong>
             </div>
-          </div>
+          </section>
 
           {booking.payment_reference && (
             <div className={styles.reference}>
@@ -387,7 +486,8 @@ export default function BookingSuccess() {
         </section>
 
         <p className={styles.footerNote}>
-          Thank you for choosing WildHeaven. We look forward to welcoming you.
+          Thank you for choosing WildHeaven. We look forward to
+          welcoming you.
         </p>
       </main>
     </div>

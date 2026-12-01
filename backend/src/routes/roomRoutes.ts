@@ -1,5 +1,6 @@
 
 import { Router } from "express";
+
 import {
   addRoomController,
   getAllRoomsController,
@@ -7,26 +8,51 @@ import {
   updateRoomController,
   deleteRoomController,
 } from "../controllers/roomControllers";
-import { protect, requireAdmin } from "../middleware/authMiddleware";
+
+import {
+  protect,
+  requireAdmin,
+} from "../middleware/authMiddleware";
+
+import { upload } from "../middleware/uploadMiddleware";
 
 const router = Router();
 
-// Read rooms belonging to a specific accommodation.
-// Public read access allows the details page to display room options.
+// Public room retrieval.
 router.get(
   "/accommodations/:accommodationId/rooms",
   getRoomsByAccommodationController
 );
 
-// Read all rooms (useful for admin management).
-router.get("/rooms", getAllRoomsController);
-router.get("/accommodations/:accommodationId/rooms", getRoomsByAccommodationController);
+router.get(
+  "/rooms",
+  getAllRoomsController
+);
 
-// Create a room. The logged-in user must be an admin.
-router.post("/rooms", protect, requireAdmin, addRoomController);
+// Admin room creation with Cloudinary uploads.
+router.post(
+  "/rooms",
+  protect,
+  requireAdmin,
+  upload.array("pictures", 10),
+  addRoomController
+);
 
-// Update and delete rooms. Admin access is required.
-router.put("/rooms/:id", protect, requireAdmin, updateRoomController);
-router.delete("/rooms/:id", protect, requireAdmin, deleteRoomController);
+// Admin room updates with optional new photos.
+router.put(
+  "/rooms/:id",
+  protect,
+  requireAdmin,
+  upload.array("pictures", 10),
+  updateRoomController
+);
+
+// Admin room deletion.
+router.delete(
+  "/rooms/:id",
+  protect,
+  requireAdmin,
+  deleteRoomController
+);
 
 export default router;

@@ -525,6 +525,15 @@
   }
 }
 
+.paidText {
+  color: #267346 !important;
+}
+
+.pendingText {
+  color: #a16e1f !important;
+}
+
+
 @media (max-width: 420px) {
   .details {
     gap: 14px 10px;

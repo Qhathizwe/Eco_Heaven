@@ -21,7 +21,8 @@ export interface Booking {
   price_per_night: number | string;
   total_price: number | string;
   payment_reference?: string | null;
-  payment_status?: "paid" | "unpaid" | string;
+  payment_method?: "paystack" | "pay_on_site" | string;
+  payment_status?: "paid" | "unpaid" | "pending" | "failed" | string;
   paid_at?: string | null;
 
   // Accommodation

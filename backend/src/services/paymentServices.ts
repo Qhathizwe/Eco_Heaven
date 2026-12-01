@@ -1,22 +1,25 @@
+
 interface InitializePaymentPayload {
   email: string;
   amount: number;
   currency?: string;
-  reference?: string;
+  reference: string;
   metadata?: Record<string, unknown>;
 }
 
 interface PaystackResponse {
   status: boolean;
   message: string;
-  data: {
+  data?: {
     authorization_url: string;
     access_code: string;
     reference: string;
   };
 }
 
-const getPaystackSecret = (): string => {
+const PAYSTACK_API = "https://api.paystack.co";
+
+function getPaystackSecret(): string {
   const secret = process.env.SECRET_KEY_PAYSTACK_API;
 
   if (!secret) {
@@ -26,100 +29,134 @@ const getPaystackSecret = (): string => {
   }
 
   return secret;
-};
+}
 
-/**
- * Initialize a Paystack transaction.
- */
+function getFrontendUrl(): string {
+  const frontendUrl = process.env.FRONTEND_URL;
+
+  if (!frontendUrl) {
+    throw new Error(
+      "FRONTEND_URL is missing from backend configuration."
+    );
+  }
+
+  return frontendUrl.replace(/\/+$/, "");
+}
+
+async function readPaystackResponse(response: Response): Promise<any> {
+  const result = await response.json().catch(() => null);
+
+  if (!response.ok || !result?.status) {
+    console.error("Paystack API error:", {
+      status: response.status,
+      message: result?.message,
+    });
+
+    throw new Error(
+      result?.message || "Paystack could not complete the request."
+    );
+  }
+
+  return result.data;
+}
+
+// --------------------------------------------------
+// INITIALIZE TRANSACTION
+// --------------------------------------------------
+
 export const initializePaystackTransaction = async (
   payload: InitializePaymentPayload
 ) => {
   const secret = getPaystackSecret();
 
-  if (!payload.email || !payload.email.includes("@")) {
+  if (
+    !payload.email ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)
+  ) {
     throw new Error("A valid customer email is required.");
   }
 
-  if (!Number.isFinite(payload.amount) || payload.amount <= 0) {
+  if (
+    !Number.isFinite(payload.amount) ||
+    payload.amount <= 0
+  ) {
     throw new Error("A valid payment amount is required.");
   }
 
-  // Convert Rand to cents for Paystack.
-  const amountInCents = Math.round(payload.amount * 100);
-
-  const frontendUrl = process.env.FRONTEND_URL;
-
-  if (!frontendUrl) {
-    throw new Error("FRONTEND_URL is missing from backend configuration.");
+  if (!payload.reference?.trim()) {
+    throw new Error("A unique payment reference is required.");
   }
 
-  const callbackUrl = `${frontendUrl.replace(/\/+$/, "")}/payment-success`;
+  const amountInCents = Math.round(payload.amount * 100);
+
+  if (amountInCents <= 0) {
+    throw new Error("Invalid payment amount.");
+  }
+
+  const callbackUrl = `${getFrontendUrl()}/payment-success`;
 
   const response = await fetch(
-    "https://api.paystack.co/transaction/initialize",
+    `${PAYSTACK_API}/transaction/initialize`,
     {
       method: "POST",
       headers: {
         Authorization: `Bearer ${secret}`,
         "Content-Type": "application/json",
+        Accept: "application/json",
       },
       body: JSON.stringify({
-        email: payload.email,
+        email: payload.email.trim(),
         amount: amountInCents,
         currency: payload.currency || "ZAR",
         reference: payload.reference,
         callback_url: callbackUrl,
-        metadata: payload.metadata,
+        metadata: payload.metadata || {},
       }),
     }
   );
 
-  const result = (await response.json()) as PaystackResponse;
+  const data = await readPaystackResponse(response);
 
-  if (!response.ok || !result.status) {
-    console.error("Paystack initialization rejected:", {
-      status: response.status,
-      message: result.message,
-    });
-
+  if (
+    !data?.authorization_url ||
+    !data?.reference ||
+    !data?.access_code
+  ) {
     throw new Error(
-      result.message || "Paystack could not initialize the transaction."
+      "Paystack returned incomplete checkout information."
     );
   }
 
-  return result.data;
+  return {
+    authorization_url: data.authorization_url,
+    access_code: data.access_code,
+    reference: data.reference,
+  };
 };
 
-/**
- * Verify a transaction directly with Paystack.
- */
+// --------------------------------------------------
+// VERIFY TRANSACTION
+// --------------------------------------------------
+
 export const verifyPaystackTransaction = async (
   reference: string
 ) => {
   const secret = getPaystackSecret();
 
+  if (!reference?.trim()) {
+    throw new Error("A transaction reference is required.");
+  }
+
   const response = await fetch(
-    `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+    `${PAYSTACK_API}/transaction/verify/${encodeURIComponent(reference)}`,
     {
       method: "GET",
       headers: {
         Authorization: `Bearer ${secret}`,
+        Accept: "application/json",
       },
     }
   );
 
-  const result = await response.json();
-
-  if (!response.ok || !result.status) {
-    console.error("Paystack verification rejected:", {
-      status: response.status,
-      message: result.message,
-    });
-
-    throw new Error(
-      result.message || "Paystack transaction verification failed."
-    );
-  }
-
-  return result.data;
+  return readPaystackResponse(response);
 };
