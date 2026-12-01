@@ -1,41 +1,109 @@
-import multer from 'multer';
-import { v2 as cloudinary } from 'cloudinary';
-import dotenv from 'dotenv';
 
-// 🌟 Import the base module cleanly
-const multerStorageCloudinary = require('multer-storage-cloudinary');
+import "dotenv/config";
 
-// 🛠️ Robust extraction: finds the class whether it's named, default-nested, or raw
-const CloudinaryStorageClass = 
-    multerStorageCloudinary.CloudinaryStorage || 
-    multerStorageCloudinary.default?.CloudinaryStorage || 
-    multerStorageCloudinary.default ||
-    multerStorageCloudinary;
+import multer from "multer";
 
-dotenv.config();
+// Load Cloudinary's root package.
+const cloudinaryPackage = require("cloudinary");
 
-// Configure Cloudinary credentials from your root .env file
-cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET,
+const cloudinaryV2 =
+  cloudinaryPackage.v2 ??
+  cloudinaryPackage.default?.v2;
+
+// Fail immediately if the expected Cloudinary API is unavailable.
+if (!cloudinaryV2?.uploader?.upload_stream) {
+  throw new Error(
+    "Cloudinary v2 uploader is unavailable. Check the installed cloudinary package."
+  );
+}
+
+// Configure Cloudinary.
+cloudinaryV2.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+  secure: true,
 });
 
-// Configure the Multer Storage Engine parameters to connect with Cloudinary
-const storage = new CloudinaryStorageClass({
-    cloudinary: cloudinary,
-    params: {
-        // This folder will be automatically created inside your Cloudinary Media Library
-        folder: 'wildheaven_accommodations',
-        allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-        public_id: (req: any, file: Express.Multer.File) => {
-            const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-            // Strip extension out from path names safely
-            const nameWithoutExt = file.originalname.split('.')[0];
-            return `${nameWithoutExt}-${uniqueSuffix}`;
-        }
-    } as any
+// The storage adapter expects an object containing a v2 property.
+const cloudinaryClient = {
+  v2: cloudinaryV2,
+};
+
+// Load the multer-storage-cloudinary factory.
+const storageModule = require("multer-storage-cloudinary");
+
+const cloudinaryStorage =
+  storageModule.default ?? storageModule;
+
+if (typeof cloudinaryStorage !== "function") {
+  throw new Error(
+    "multer-storage-cloudinary did not export a storage factory."
+  );
+}
+
+// Configure Cloudinary storage.
+const storage = cloudinaryStorage({
+  cloudinary: cloudinaryClient,
+  folder: "wildheaven_accommodations",
+  allowedFormats: ["jpg", "jpeg", "png", "webp"],
+
+  filename: (
+    _req: Express.Request,
+    file: Express.Multer.File,
+    callback: (
+      error: Error | null,
+      filename?: string
+    ) => void
+  ) => {
+    const safeBaseName =
+      file.originalname
+        .replace(/\.[^.]+$/, "")
+        .replace(/[^a-zA-Z0-9_-]/g, "-")
+        .replace(/-+/g, "-")
+        .slice(0, 80) || "accommodation";
+
+    const uniqueSuffix =
+      `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+
+    callback(
+      null,
+      `${safeBaseName}-${uniqueSuffix}`
+    );
+  },
 });
 
-// Export updated parser middleware layer
-export const upload = multer({ storage: storage });
+// Accept only supported image formats.
+const imageFileFilter: multer.Options["fileFilter"] = (
+  _req,
+  file,
+  callback
+) => {
+  const allowedMimeTypes = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+  ];
+
+  if (!allowedMimeTypes.includes(file.mimetype)) {
+    const error = new Error(
+      "Only JPG, PNG and WEBP image files are allowed."
+    ) as Error & { status?: number };
+
+    error.status = 400;
+    callback(error);
+    return;
+  }
+
+  callback(null, true);
+};
+
+// Export the configured upload middleware.
+export const upload = multer({
+  storage,
+  fileFilter: imageFileFilter,
+  limits: {
+    files: 10,
+    fileSize: 8 * 1024 * 1024,
+  },
+});
