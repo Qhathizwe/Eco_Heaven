@@ -37,31 +37,44 @@ const PORT = Number(process.env.PORT || 7000);
 // CORS CONFIGURATION
 // --------------------------------------------------
 
-const allowedOrigins = [
-  ...(process.env.FRONTEND_URL || "").split(","),
-  ...(process.env.CORS_ORIGINS || "").split(","),
+function parseOrigins(value: string | undefined): string[] {
+  return (value || "")
+    .split(",")
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+}
+
+const allowedOrigins = new Set([
+  ...parseOrigins(process.env.FRONTEND_URL),
+  ...parseOrigins(process.env.CORS_ORIGINS),
+
+  // Existing deployed frontend
+  "https://eco-heaven-1me6.vercel.app",
+  "https://eco-heaven.vercel.app",
+
+  // Local development
   "http://localhost:5173",
   "http://127.0.0.1:5173",
-]
-  .map((origin) => origin.trim().replace(/\/+$/, ""))
-  .filter(Boolean);
+]);
 
 const corsOptions: cors.CorsOptions = {
   origin: (origin, callback) => {
+    // Requests without an Origin header include health checks
+    // and server-to-server requests.
     if (!origin) {
       return callback(null, true);
     }
 
-    const normalizedOrigin = origin.replace(/\/+$/, "");
+    const normalizedOrigin = origin.trim().replace(/\/+$/, "");
 
-    if (allowedOrigins.includes(normalizedOrigin)) {
+    if (allowedOrigins.has(normalizedOrigin)) {
       return callback(null, true);
     }
 
-    console.error("CORS rejected origin:", origin);
+    console.error("CORS rejected origin:", normalizedOrigin);
 
     return callback(
-      new Error(`Origin ${origin} is not allowed by CORS`)
+      new Error(`Origin ${normalizedOrigin} is not allowed by CORS`)
     );
   },
 
@@ -80,6 +93,8 @@ const corsOptions: cors.CorsOptions = {
   ],
 
   credentials: true,
+
+  optionsSuccessStatus: 204,
 };
 
 // --------------------------------------------------
@@ -126,6 +141,7 @@ app.get("/api/health", async (_req, res) => {
       success: false,
       message: "API is running but database is unavailable.",
       database: "disconnected",
+      timestamp: new Date().toISOString(),
     });
   }
 });
@@ -234,23 +250,31 @@ async function initializeDatabase(): Promise<void> {
 // --------------------------------------------------
 
 async function startServer(): Promise<void> {
+  // Start listening before database initialization.
+  // This prevents a database startup failure from immediately
+  // terminating the Render web service.
+  const server = app.listen(PORT, "0.0.0.0", () => {
+    console.log("----------------------------------");
+    console.log("WILDHAVEN BACKEND STARTED");
+    console.log(`Port: ${PORT}`);
+    console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+    console.log("Health: /api/health");
+    console.log("----------------------------------");
+  });
+
+  server.on("error", (error) => {
+    console.error("HTTP server error:", error);
+  });
+
   try {
     await initializeDatabase();
-
-    app.listen(PORT, "0.0.0.0", () => {
-      console.log("----------------------------------");
-      console.log("WILDHAVEN BACKEND STARTED");
-      console.log(`Port: ${PORT}`);
-      console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
-      console.log(`Health: /api/health`);
-      console.log("----------------------------------");
-    });
   } catch (error) {
-    console.error("WildHaven failed to start:", error);
-
-    await pool.end().catch(() => undefined);
-
-    process.exit(1);
+    console.error("----------------------------------");
+    console.error("WILDHAVEN DATABASE INITIALIZATION FAILED");
+    console.error(error);
+    console.error("The HTTP server is still running.");
+    console.error("Check DATABASE_URL and Neon connectivity.");
+    console.error("----------------------------------");
   }
 }
 
